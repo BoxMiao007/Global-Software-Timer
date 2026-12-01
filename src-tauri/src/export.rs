@@ -7,8 +7,9 @@ use crate::commands::{
     app_settings_from_store, apply_main_window_text_size, AccentPreference, CloseBehavior,
     DurationFormat, EinkPalette, MotionSpeed, ReduceMotion, StartPage, TextSize, ThemePreference,
     WeekStart, ACCENT_SETTING_KEY, CLOSE_BEHAVIOR_SETTING_KEY, DURATION_FORMAT_SETTING_KEY,
-    EINK_SETTING_KEY, MOTION_SPEED_SETTING_KEY, REDUCE_MOTION_SETTING_KEY, START_PAGE_SETTING_KEY,
-    TEXT_SIZE_SETTING_KEY, THEME_SETTING_KEY, WEEK_START_SETTING_KEY,
+    EINK_SETTING_KEY, LIGHTWEIGHT_MODE_SETTING_KEY, MOTION_SPEED_SETTING_KEY,
+    REDUCE_MOTION_SETTING_KEY, START_PAGE_SETTING_KEY, TEXT_SIZE_SETTING_KEY, THEME_SETTING_KEY,
+    WEEK_START_SETTING_KEY,
 };
 use crate::storage::{Store, StoreError};
 use chrono::{Local, SecondsFormat};
@@ -111,6 +112,9 @@ pub struct SettingsSection {
     pub duration_format: Option<String>,
     #[serde(default)]
     pub close_behavior: Option<String>,
+    /// `轻量模式`, a boolean rather than a choice.
+    #[serde(default)]
+    pub lightweight_mode: Option<bool>,
     #[serde(default)]
     pub accent: Option<String>,
     #[serde(default)]
@@ -272,6 +276,9 @@ pub fn build_settings_file(
             close_behavior: settings
                 .close_behavior_configured
                 .then(|| settings.close_behavior.as_str().to_string()),
+            lightweight_mode: settings
+                .lightweight_mode_configured
+                .then_some(settings.lightweight_mode),
             accent: settings
                 .accent_configured
                 .then(|| settings.accent.as_str().to_string()),
@@ -384,6 +391,15 @@ pub fn plan_settings_import(store: &Store, file: &SettingsFile) -> Result<Import
             .as_deref()
             .and_then(CloseBehavior::from_setting)
             .map(CloseBehavior::as_str),
+    );
+    plan_setting(
+        "lightweight_mode",
+        LIGHTWEIGHT_MODE_SETTING_KEY,
+        current.lightweight_mode_configured,
+        if current.lightweight_mode { "true" } else { "false" },
+        file.settings
+            .lightweight_mode
+            .map(|enabled| if enabled { "true" } else { "false" }),
     );
     plan_setting(
         "accent",
@@ -1115,6 +1131,7 @@ mod tests {
                 "close_behavior",
                 "duration_format",
                 "eink",
+                "lightweight_mode",
                 "motion_speed",
                 "reduce_motion",
                 "start_page",
@@ -1259,6 +1276,32 @@ mod tests {
         assert_eq!(file.settings.text_size.as_deref(), Some("large"));
         let json = serde_json::to_vec(&file).unwrap();
         assert_eq!(parse_settings_file(&json).unwrap(), file);
+    }
+
+    #[test]
+    fn settings_file_carries_lightweight_mode_and_round_trips_it() {
+        let (_source_db, source) = migrated_store();
+        source
+            .set_setting_value(LIGHTWEIGHT_MODE_SETTING_KEY, "true")
+            .unwrap();
+        let file = build_settings_file(&source, "0.4.12", "now").unwrap();
+        assert_eq!(file.settings.lightweight_mode, Some(true));
+
+        let (_db, store) = migrated_store();
+        let plan = plan_settings_import(&store, &file).unwrap();
+        assert!(
+            plan.setting_changes()
+                .iter()
+                .any(|change| change.key == "lightweight_mode"
+                    && change.from == "false"
+                    && change.to == "true"),
+            "lightweight_mode should be imported"
+        );
+        apply_settings_file(&store, &file).unwrap();
+
+        let after = app_settings_from_store(&store).unwrap();
+        assert!(after.lightweight_mode);
+        assert!(after.lightweight_mode_configured);
     }
 
     #[test]

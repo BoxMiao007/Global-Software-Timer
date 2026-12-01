@@ -54,7 +54,10 @@ pub fn run() {
         Ok(SingleInstance::AlreadyRunning) => {
             // Launching again (e.g. from the Start menu while hidden in the
             // tray) should bring the running dashboard back, not do nothing.
-            single_instance::show_existing_window(APP_WINDOW_TITLE);
+            // With 轻量模式 there is no window handle to find, so signal instead.
+            if !single_instance::show_existing_window(APP_WINDOW_TITLE) {
+                single_instance::signal_activation();
+            }
             return;
         }
         Err(error) => fatal_startup_error(&format!("无法检查是否已有实例在运行：{error}")),
@@ -157,6 +160,9 @@ pub fn run() {
             app.manage(state);
             start_background_scan_loop(tracker, live);
             tray::setup_tray(app)?;
+            // A second launch cannot find a window when 轻量模式 released it, so it
+            // signals this instance instead; this listener reopens the dashboard.
+            single_instance::spawn_activation_listener(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -180,6 +186,7 @@ pub fn run() {
             commands::get_close_behavior_preference,
             commands::set_autostart_preference,
             commands::set_close_behavior_preference,
+            commands::set_lightweight_mode_preference,
             commands::set_duration_format_preference,
             commands::set_theme_preference,
             commands::set_ui_preference,
@@ -204,11 +211,15 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Global Software Timer")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // 轻量模式 destroys the last window on purpose. Only that case (no
+            // exit code) is prevented; `app.exit(0)` from the tray still exits.
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            tauri::RunEvent::Exit => {
                 app_state::shutdown_tracker(&app.state::<AppState>().tracker);
                 restore::relaunch_if_requested();
             }
+            _ => {}
         });
 }
 

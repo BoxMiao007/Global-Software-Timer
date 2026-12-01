@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use tauri::{AppHandle, LogicalSize, Manager, State};
 
 pub(crate) const CLOSE_BEHAVIOR_SETTING_KEY: &str = "window.close_behavior";
+/// `轻量模式`: when on, closing to the tray destroys the WebView2 window instead
+/// of hiding it, so the webview processes (and their memory) go away until the
+/// dashboard is opened again from the tray.
+pub(crate) const LIGHTWEIGHT_MODE_SETTING_KEY: &str = "window.lightweight_mode";
 const AUTOSTART_SETTING_KEY: &str = "startup.autostart_enabled";
 pub(crate) const DURATION_FORMAT_SETTING_KEY: &str = "ui.duration_format";
 pub(crate) const THEME_SETTING_KEY: &str = "ui.theme";
@@ -23,6 +27,7 @@ pub(crate) const REDUCE_MOTION_SETTING_KEY: &str = "ui.reduce_motion";
 pub(crate) const TEXT_SIZE_SETTING_KEY: &str = "ui.text_size";
 pub(crate) const MOTION_SPEED_SETTING_KEY: &str = "ui.motion_speed";
 const DEFAULT_CLOSE_BEHAVIOR: CloseBehavior = CloseBehavior::MinimizeToTray;
+const DEFAULT_LIGHTWEIGHT_MODE: bool = false;
 const DEFAULT_AUTOSTART_ENABLED: bool = true;
 const DEFAULT_DURATION_FORMAT: DurationFormat = DurationFormat::DecimalHours;
 const DEFAULT_THEME: ThemePreference = ThemePreference::System;
@@ -494,6 +499,8 @@ ui_setting_enum!(
 pub struct AppSettings {
     pub close_behavior: CloseBehavior,
     pub close_behavior_configured: bool,
+    pub lightweight_mode: bool,
+    pub lightweight_mode_configured: bool,
     pub autostart_enabled: bool,
     pub autostart_configured: bool,
     pub duration_format: DurationFormat,
@@ -965,7 +972,9 @@ pub fn apply_window_close_choice(
     match choice {
         CloseBehavior::Exit => app.exit(0),
         CloseBehavior::MinimizeToTray => {
-            if let Some(window) = app.get_webview_window("main") {
+            if lightweight_mode_enabled(&app) {
+                release_main_window(&app)?;
+            } else if let Some(window) = app.get_webview_window("main") {
                 window.hide().map_err(|error| error.to_string())?;
             }
         }
@@ -974,12 +983,110 @@ pub fn apply_window_close_choice(
     Ok(())
 }
 
+/// `轻量模式`: destroys the dashboard window so the WebView2 process tree exits,
+/// keeping only the tray icon and the tracker thread. The next tray click rebuilds
+/// the window (`tray::reveal_main_window`). `RunEvent::ExitRequested` with no exit
+/// code is prevented in `lib.rs`, so the app survives having no window.
+pub(crate) fn release_main_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        save_main_window_geometry(app);
+        window.destroy().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Whether `轻量模式` is on (`window.lightweight_mode`, off when unset).
+pub(crate) fn lightweight_mode_enabled(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    let tracker = crate::app_state::lock_tracker(&state.tracker);
+    bool_setting_from_store(
+        tracker.store(),
+        LIGHTWEIGHT_MODE_SETTING_KEY,
+        DEFAULT_LIGHTWEIGHT_MODE,
+    )
+    .map(|(enabled, _)| enabled)
+    .unwrap_or(DEFAULT_LIGHTWEIGHT_MODE)
+}
+
+/// Stores `轻量模式`. Used by the 设置 page switch.
+#[tauri::command(async)]
+pub fn set_lightweight_mode_preference(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), String> {
+    let tracker = crate::app_state::lock_tracker(&state.tracker);
+    tracker
+        .store()
+        .set_setting_value(
+            LIGHTWEIGHT_MODE_SETTING_KEY,
+            if enabled { "true" } else { "false" },
+        )
+        .map_err(|error| error.to_string())
+}
+
+/// Where the dashboard sat when `轻量模式` released it. `tauri.conf.json` has one
+/// fixed geometry, so without this a rebuilt window would always open at the
+/// default size and place.
+pub(crate) const WINDOW_GEOMETRY_SETTING_KEY: &str = "window.geometry";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+fn save_main_window_geometry(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let geometry = WindowGeometry {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+        maximized: window.is_maximized().unwrap_or(false),
+    };
+    let Ok(json) = serde_json::to_string(&geometry) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let tracker = crate::app_state::lock_tracker(&state.tracker);
+    if let Err(error) = tracker
+        .store()
+        .set_setting_value(WINDOW_GEOMETRY_SETTING_KEY, &json)
+    {
+        eprintln!("could not save the window geometry: {error}");
+    }
+}
+
+/// The geometry `save_main_window_geometry` stored, when it still makes sense.
+pub(crate) fn stored_main_window_geometry(store: &Store) -> Option<WindowGeometry> {
+    let json = store
+        .setting_value(WINDOW_GEOMETRY_SETTING_KEY)
+        .ok()
+        .flatten()?;
+    let geometry: WindowGeometry = serde_json::from_str(&json).ok()?;
+    (geometry.width >= 400 && geometry.height >= 300).then_some(geometry)
+}
+
+
 pub(crate) fn app_settings_from_store(store: &Store) -> Result<AppSettings, StoreError> {
     let stored_close_behavior = store
         .setting_value(CLOSE_BEHAVIOR_SETTING_KEY)?
         .as_deref()
         .and_then(CloseBehavior::from_setting);
     let close_behavior = stored_close_behavior.unwrap_or(DEFAULT_CLOSE_BEHAVIOR);
+    let (lightweight_mode, lightweight_mode_configured) = bool_setting_from_store(
+        store,
+        LIGHTWEIGHT_MODE_SETTING_KEY,
+        DEFAULT_LIGHTWEIGHT_MODE,
+    )?;
     let (autostart_enabled, autostart_configured) =
         bool_setting_from_store(store, AUTOSTART_SETTING_KEY, DEFAULT_AUTOSTART_ENABLED)?;
     let stored_duration_format = store
@@ -1004,6 +1111,8 @@ pub(crate) fn app_settings_from_store(store: &Store) -> Result<AppSettings, Stor
     Ok(AppSettings {
         close_behavior,
         close_behavior_configured: stored_close_behavior.is_some(),
+        lightweight_mode,
+        lightweight_mode_configured,
         autostart_enabled,
         autostart_configured,
         duration_format,
@@ -2388,9 +2497,9 @@ mod tests {
     use super::{
         app_settings_from_store, dashboard_summary_from_store, grown_window_size,
         local_date_start_utc, save_duration_format_preference, save_theme_preference,
-        save_ui_preference, software_list_command_error, text_size_window, AccentPreference,
-        CloseBehavior, DurationFormat, EinkPalette, MotionSpeed, ReduceMotion, StartPage, TextSize,
-        ThemePreference, WeekStart,
+        save_ui_preference, software_list_command_error, stored_main_window_geometry,
+        text_size_window, AccentPreference, CloseBehavior, DurationFormat, EinkPalette, MotionSpeed,
+        ReduceMotion, StartPage, TextSize, ThemePreference, WeekStart, WINDOW_GEOMETRY_SETTING_KEY,
     };
     use crate::domain::AppRuntimeStatus;
     use crate::storage::{Store, StoreError};
@@ -2897,6 +3006,41 @@ mod tests {
     }
 
     #[test]
+    fn window_geometry_is_read_back_and_absurd_sizes_are_rejected() {
+        let db_file = NamedTempFile::new().expect("temp db");
+        let store = Store::open(db_file.path()).expect("open store");
+        store.migrate().expect("migrate");
+
+        assert!(stored_main_window_geometry(&store).is_none());
+
+        store
+            .set_setting_value(
+                WINDOW_GEOMETRY_SETTING_KEY,
+                r#"{"x":-120,"y":40,"width":1440,"height":900,"maximized":true}"#,
+            )
+            .expect("set geometry");
+        let geometry = stored_main_window_geometry(&store).expect("geometry");
+        assert_eq!(
+            (
+                geometry.x,
+                geometry.y,
+                geometry.width,
+                geometry.height,
+                geometry.maximized
+            ),
+            (-120, 40, 1440, 900, true)
+        );
+
+        store
+            .set_setting_value(
+                WINDOW_GEOMETRY_SETTING_KEY,
+                r#"{"x":0,"y":0,"width":10,"height":10,"maximized":false}"#,
+            )
+            .expect("set geometry");
+        assert!(stored_main_window_geometry(&store).is_none());
+    }
+
+    #[test]
     fn app_settings_defaults_close_behavior_to_minimize_to_tray() {
         let db_file = NamedTempFile::new().expect("temp db");
         let store = Store::open(db_file.path()).expect("open store");
@@ -2905,8 +3049,17 @@ mod tests {
         let settings = app_settings_from_store(&store).expect("settings");
         assert_eq!(settings.close_behavior, CloseBehavior::MinimizeToTray);
         assert!(!settings.close_behavior_configured);
+        assert!(!settings.lightweight_mode);
+        assert!(!settings.lightweight_mode_configured);
         assert!(settings.autostart_enabled);
         assert!(!settings.autostart_configured);
+
+        store
+            .set_setting_value("window.lightweight_mode", "true")
+            .expect("set setting");
+        let settings = app_settings_from_store(&store).expect("settings");
+        assert!(settings.lightweight_mode);
+        assert!(settings.lightweight_mode_configured);
 
         store
             .set_setting_value("window.close_behavior", "exit")

@@ -82,8 +82,12 @@ mod platform {
 }
 
 /// Shows and focuses the main window of an already running instance.
+///
+/// Returns `false` when no dashboard window exists — which happens when the
+/// running instance is in `轻量模式` and released it — so the caller can signal
+/// that instance to rebuild its window instead.
 #[cfg(target_os = "windows")]
-pub fn show_existing_window(title: &str) {
+pub fn show_existing_window(title: &str) -> bool {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_RESTORE, SW_SHOW,
@@ -116,7 +120,7 @@ pub fn show_existing_window(title: &str) {
                 );
                 SetForegroundWindow(hwnd);
             }
-            return;
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(75));
     }
@@ -151,10 +155,69 @@ pub fn show_existing_window(title: &str) {
                     .is_some_and(|own| name.eq_ignore_ascii_case(own))
         })
     }
+
+    false
+}
+
+/// A named auto-reset event used to ask the running instance to show its window
+/// when there is no HWND to find (轻量模式 released it).
+#[cfg(target_os = "windows")]
+const ACTIVATION_EVENT_NAME: &str = r"Local\GlobalSoftwareTimer.Activate";
+
+#[cfg(target_os = "windows")]
+fn wide(name: &str) -> Vec<u16> {
+    name.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Creates the activation event and waits on it forever, reopening the dashboard
+/// each time another launch sets it.
+#[cfg(target_os = "windows")]
+pub fn spawn_activation_listener(app: tauri::AppHandle) {
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+
+    std::thread::spawn(move || {
+        let name = wide(ACTIVATION_EVENT_NAME);
+        // Auto-reset (bManualReset = 0), initially non-signalled.
+        let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+        if event.is_null() {
+            eprintln!("could not create the activation event");
+            return;
+        }
+        loop {
+            let waited = unsafe { WaitForSingleObject(event, INFINITE) };
+            if waited == 0 {
+                crate::tray::reveal_main_window(&app);
+            }
+        }
+    });
+}
+
+/// Signals the running instance to reopen its dashboard.
+#[cfg(target_os = "windows")]
+pub fn signal_activation() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+
+    let name = wide(ACTIVATION_EVENT_NAME);
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if !event.is_null() {
+        unsafe {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn show_existing_window(_title: &str) {}
+pub fn show_existing_window(_title: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn spawn_activation_listener(_app: tauri::AppHandle) {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn signal_activation() {}
 
 #[cfg(not(target_os = "windows"))]
 mod platform {

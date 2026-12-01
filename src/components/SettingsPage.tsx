@@ -20,6 +20,7 @@ import {
   FolderOpen,
   Info,
   Lightbulb,
+  Feather,
   MessageCircle,
   LayoutDashboard,
   MonitorCog,
@@ -84,6 +85,9 @@ interface SettingsPageProps {
   autostartEnabled: boolean;
   closeBehavior: CloseBehavior;
   closeBehaviorDisabled: boolean;
+  /** 轻量模式: closing to the tray releases the dashboard's webview. */
+  lightweightMode: boolean;
+  lightweightModeDisabled: boolean;
   durationFormat: DurationFormat;
   durationFormatDisabled: boolean;
   error: string | null;
@@ -96,6 +100,7 @@ interface SettingsPageProps {
   startPageOptions: readonly StartPageOption[];
   onAutostartToggle: () => void;
   onCloseBehaviorToggle: () => void;
+  onLightweightModeToggle: () => void;
   onDurationFormatToggle: () => void;
   onThemeChange: (theme: ThemePreference) => void;
   onUiPreferenceChange: <K extends UiPreferenceKey>(key: K, value: UiPreferences[K]) => void;
@@ -118,6 +123,8 @@ export function SettingsPage({
   autostartEnabled,
   closeBehavior,
   closeBehaviorDisabled,
+  lightweightMode,
+  lightweightModeDisabled,
   durationFormat,
   durationFormatDisabled,
   error,
@@ -128,6 +135,7 @@ export function SettingsPage({
   startPageOptions,
   onAutostartToggle,
   onCloseBehaviorToggle,
+  onLightweightModeToggle,
   onDurationFormatToggle,
   onThemeChange,
   onUiPreferenceChange,
@@ -211,6 +219,14 @@ export function SettingsPage({
           title="关闭窗口时最小化到后台"
           disabled={closeBehaviorDisabled}
           onToggle={onCloseBehaviorToggle}
+        />
+        <SettingSwitchRow
+          checked={lightweightMode}
+          icon={<Feather size={18} aria-hidden="true" />}
+          statusText={lightweightMode ? "已开启" : "已关闭"}
+          title="轻量模式（关闭窗口时释放界面）"
+          disabled={lightweightModeDisabled}
+          onToggle={onLightweightModeToggle}
         />
         <SettingRow
           icon={<LayoutDashboard size={18} aria-hidden="true" />}

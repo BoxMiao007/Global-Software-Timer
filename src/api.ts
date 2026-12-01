@@ -95,6 +95,9 @@ export interface SoftwarePageSummary {
 export interface AppSettings {
   close_behavior: CloseBehavior;
   close_behavior_configured: boolean;
+  /** 轻量模式: closing to the tray releases the dashboard's webview (`window.lightweight_mode`). */
+  lightweight_mode: boolean;
+  lightweight_mode_configured: boolean;
   autostart_enabled: boolean;
   autostart_configured: boolean;
   duration_format: DurationFormat;
@@ -417,6 +420,8 @@ export async function getAppSettings(): Promise<AppSettings> {
   return {
     close_behavior: normalizeCloseBehavior(settings.close_behavior),
     close_behavior_configured: settings.close_behavior_configured === true,
+    lightweight_mode: settings.lightweight_mode === true,
+    lightweight_mode_configured: settings.lightweight_mode_configured === true,
     autostart_enabled: settings.autostart_enabled !== false,
     autostart_configured: settings.autostart_configured === true,
     duration_format: durationFormat,
@@ -455,6 +460,11 @@ export async function setCloseBehaviorPreference(choice: CloseBehavior): Promise
 
 export async function setAutostartPreference(enabled: boolean): Promise<void> {
   return invoke("set_autostart_preference", { enabled });
+}
+
+/** Saves 轻量模式 (`window.lightweight_mode`). */
+export async function setLightweightModePreference(enabled: boolean): Promise<void> {
+  return invoke("set_lightweight_mode_preference", { enabled });
 }
 
 export async function setDurationFormatPreference(durationFormat: DurationFormat): Promise<void> {

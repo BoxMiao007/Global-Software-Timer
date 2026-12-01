@@ -12,6 +12,7 @@ import {
   setAutostartEnabled,
   setCloseBehaviorPreference,
   setDurationFormatPreference,
+  setLightweightModePreference,
   setThemePreference,
   setUiPreference,
   type AppSettings,
@@ -187,6 +188,9 @@ export default function App() {
   const [closeBehavior, setCloseBehavior] = useState<CloseBehavior>(defaultCloseBehavior);
   const [durationFormat, setDurationFormat] = useState<DurationFormat>(defaultDurationFormat);
   const [durationFormatBusy, setDurationFormatBusy] = useState(false);
+  // 轻量模式: closing to the tray releases the dashboard's webview.
+  const [lightweightMode, setLightweightMode] = useState(false);
+  const [lightweightBusy, setLightweightBusy] = useState(false);
   const [theme, setTheme] = useState<ThemePreference>(readCachedThemePreference);
   const confirmedTheme = useRef(theme);
   const themeRequest = useRef(0);
@@ -315,6 +319,7 @@ export default function App() {
         if (!cancelled) {
           setCloseBehavior(settings.close_behavior);
           setDurationFormat(settings.duration_format);
+          setLightweightMode(settings.lightweight_mode);
           confirmedTheme.current = settings.theme;
           setTheme(settings.theme);
           confirmedUi.current = uiPreferencesOf(settings);
@@ -548,8 +553,28 @@ export default function App() {
     );
   };
 
-  const handleThemeChange = (next: ThemePreference) => {
-    if (!settingsLoaded || next === theme) {
+  const handleLightweightModeToggle = () => {
+    if (!settingsLoaded || lightweightBusy) {
+      return;
+    }
+
+    const previous = lightweightMode;
+    const next = !lightweightMode;
+    setLightweightBusy(true);
+    setLightweightMode(next);
+    setSettingsError(null);
+
+    trackSettingsWrite(
+      setLightweightModePreference(next)
+        .catch(() => {
+          setLightweightMode(previous);
+          setSettingsError("轻量模式设置保存失败");
+        })
+        .finally(() => setLightweightBusy(false)),
+    );
+  };
+
+  const handleThemeChange = (next: ThemePreference) => {    if (!settingsLoaded || next === theme) {
       return;
     }
 
@@ -865,6 +890,8 @@ export default function App() {
                 closeBehaviorDisabled={!settingsLoaded}
                 durationFormat={durationFormat}
                 durationFormatDisabled={!settingsLoaded || durationFormatBusy}
+                lightweightMode={lightweightMode}
+                lightweightModeDisabled={!settingsLoaded || lightweightBusy}
                 error={settingsError}
                 theme={theme}
                 themeDisabled={!settingsLoaded}
@@ -874,6 +901,7 @@ export default function App() {
                 onAutostartToggle={handleAutostartToggle}
                 onCloseBehaviorToggle={handleCloseBehaviorToggle}
                 onDurationFormatToggle={handleDurationFormatToggle}
+                onLightweightModeToggle={handleLightweightModeToggle}
                 onThemeChange={handleThemeChange}
                 onUiPreferenceChange={handleUiPreferenceChange}
                 onOpenDataFolder={restore.openFolder}

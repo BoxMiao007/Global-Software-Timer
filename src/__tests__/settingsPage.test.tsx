@@ -127,7 +127,7 @@ describe("设置 layout (spec §A)", () => {
       rows: Array.from(section.querySelectorAll(".settings-row-copy strong")).map((strong) => strong.textContent),
     }));
     expect(groups).toEqual([
-      { title: "运行", rows: ["开机自启动", "关闭窗口时最小化到后台", "启动时打开"] },
+      { title: "运行", rows: ["开机自启动", "关闭窗口时最小化到后台", "轻量模式（关闭窗口时释放界面）", "启动时打开"] },
       { title: "显示", rows: ["显示分钟数", "每周起始日", "文字大小", "动画速度", "减少动画"] },
       { title: "外观", rows: ["主题", "主题色", "墨水屏配色"] },
       { title: "数据", rows: ["数据文件夹", "从备份恢复"] },
